@@ -12,7 +12,7 @@
  function credentials(){return {deviceId:identity.id,deviceSecret:identity.secret};}
  function clearImages(){root.WarehousePhotoGallery?.close();for(const url of imageURLs.values())URL.revokeObjectURL(url);imageURLs.clear();imageLoads.clear();}
  function lock(message){
-  epoch++;session=null;waitingPassword='';dataLoading=null;lastCheckedAt=0;searchedQuickQuery='';sessionStorage.removeItem(sessionKey);sessionStorage.removeItem('queryLoginDay');
+  epoch++;session=null;waitingPassword='';dataLoading=null;lastCheckedAt=0;searchedQuickQuery='';localStorage.removeItem(sessionKey);sessionStorage.removeItem(sessionKey);root.WarehouseQueryExtensions?.setPermission(false);sessionStorage.removeItem('queryLoginDay');
   clearTimeout(pollTimer);clearTimeout(expiryTimer);clearInterval(checkTimer);clearImages();payload=null;currentItems=[];currentBatch=[];currentMode='none';
   $('results').innerHTML='<div class="muted">请输入单号查询</div>';$('app').style.display='none';$('loginBox').style.display='block';$('pwd').value='';$('loginMsg').textContent=message||'';
  }
@@ -22,19 +22,21 @@
    const response=await fetch(endpoint(),{method:'POST',headers:{'Content-Type':'application/json',...(session?{Authorization:'Bearer '+session.token}:{})},body:JSON.stringify({action,args}),signal:controller.signal,cache:'no-store'});
    const result=await response.json();
    if(own!==epoch)throw Error('页面登录状态已改变');
-   if(!response.ok||!result.ok){const error=Object.assign(Error(result.message||'查询请求失败'),{code:result.code});if(error.code==='ACCESS_DENIED'&&session)lock(error.message);throw error;}
+   if(!response.ok||!result.ok){const error=Object.assign(Error(result.message||'查询请求失败'),{code:result.code});if(['ACCESS_DENIED','SESSION_EXPIRED','SESSION_REVOKED'].includes(error.code)&&session)lock(error.message);if(['OUTBOUND_DENIED','OUTBOUND_FORBIDDEN','PERMISSION_DENIED'].includes(error.code))root.WarehouseQueryExtensions?.setPermission(false);throw error;}
    return result.data;
   }catch(error){
-   if(own===epoch&&session&&(!error.code||error.code==='ORIGIN_DENIED'))lock('暂时无法验证登录权限，请恢复连接后重新登录');
+
    if(error.name==='AbortError')throw Error('网络连接超时，请重试');throw error;
   }finally{clearTimeout(timer);}
  }
  function rebuildMatches(){
   if(currentMode==='quick'){
    const q=searchedQuickQuery;
-   currentItems=payload.items.filter(x=>root.WarehouseQueryTail.matches(x,q));
+   currentItems=queryVisibleItems().filter(x=>root.WarehouseQueryTail.matches(x,q));
+  }else if(currentMode==='pallet'){
+   currentItems=queryVisibleItems().filter(x=>String(x.pallet||'').trim().toUpperCase()===currentPalletQuery);
   }else if(currentMode==='batch'){
-   currentBatch=currentBatch.map(e=>({...e,key:root.WarehouseQueryTail.key(e.line),matches:payload.items.filter(x=>root.WarehouseQueryTail.matches(x,e.line))}));
+   currentBatch=currentBatch.map(e=>({...e,key:root.WarehouseQueryTail.key(e.line),matches:queryVisibleItems().filter(x=>root.WarehouseQueryTail.matches(x,e.line))}));
   }
  }
  function paintMeta(){if(session&&payload)$('meta').textContent='人员：'+session.name+' · 数据更新：'+(payload.updatedAt?new Date(payload.updatedAt).toLocaleString():'未记录')+' · 在库 '+payload.items.length+' 件';}
@@ -42,16 +44,16 @@
  async function loadPaged(){
   if(!session)throw Error('请先登录并等待审核');
   for(let attempt=0;attempt<2;attempt++){
-   const own=epoch;let offset=0,revision='',items=[],first;
+   const own=epoch;let offset=0,revision='',items=[],history=[],first;
    try{
     do{
      const page=await call('data',{offset,revision});if(own!==epoch)throw Error('登录已改变');
      if(!first)first=page;
      if(revision&&revision!==page.revision)throw Object.assign(Error('查询版本已改变'),{code:'REVISION_CHANGED'});
-     revision=page.revision;items.push(...page.items);const next=page.nextOffset;
+     revision=page.revision;items.push(...page.items);history.push(...(page.history||[]));const next=page.nextOffset;
      if(next!==null&&(!Number.isSafeInteger(next)||next<=offset))throw Error('查询分页异常');offset=next;
     }while(offset!==null);
-    payload={items,updatedAt:first.updatedAt,features:first.features,revision};rebuildMatches();
+    payload={items,history,updatedAt:first.updatedAt,features:first.features,revision};rebuildMatches();
     paintMeta();return;
    }catch(error){if(error.code!=='REVISION_CHANGED'||attempt===1)throw error;}
   }
@@ -65,7 +67,7 @@
    if(result.unchanged){if(!payload||result.revision!==payload.revision)throw Error('查询版本不一致，请重新登录');}
    else if(result.paged)await loadPaged();else applySnapshot(result);
    if(own===epoch)lastCheckedAt=Date.now();
-  })().catch(error=>{if(own===epoch&&session&&!error.code)lock(error.message);throw error;});
+  })();
   dataLoading=pending;
   return pending.finally(()=>{if(dataLoading===pending)dataLoading=null;});
  }
@@ -75,22 +77,21 @@
   paintMeta();$('meta').textContent+=' · 正在核对更新';
   loadData().then(()=>{if(own!==epoch||!payload)return;buildFilters();if(currentMode!=='none')renderCurrent();}).catch(error=>{
    if(own!==epoch||!session)return;
-   if(!['SOURCE_TIMEOUT','SOURCE_UNAVAILABLE'].includes(error.code)){lock('暂时无法验证登录权限，请恢复连接后重新登录');return;}
+
    lastCheckedAt=Date.now();paintMeta();$('meta').textContent+=' · 后台刷新暂未完成';
   });
  }
  async function openApp(result){
-  session={token:result.token,name:result.name,expiresAt:result.expiresAt};sessionStorage.setItem(sessionKey,JSON.stringify(session));
+  session={token:result.token,name:result.name,expiresAt:result.expiresAt,canOutbound:result.canOutbound===true};localStorage.setItem(sessionKey,JSON.stringify(session));root.WarehouseQueryExtensions?.setPermission(session.canOutbound);
   if(result.snapshot&&!result.snapshot.paged){try{applySnapshot(result.snapshot);lastCheckedAt=Date.now();}catch(error){lock(error.message);throw error;}}else await loadData();
-  waitingPassword='';$('pwd').value='';sessionStorage.setItem('queryLoginDay',todayKey());
+  waitingPassword='';$('pwd').value='';
   $('loginBox').style.display='none';$('app').style.display='block';buildFilters();
   clearTimeout(expiryTimer);expiryTimer=setTimeout(()=>lock('登录已过期，请重新输入密码'),Math.max(0,session.expiresAt-Date.now()));
   clearInterval(checkTimer);checkTimer=setInterval(checkAuthorization,60000);
  }
  async function checkAuthorization(){
-  if(document.hidden||!session)return;
-  const own=epoch;
-  try{const state=await call('status',credentials());if(own===epoch&&state.status!=='approved')lock('人员授权已撤销或尚未审核');}catch(error){if(own===epoch)lock(error.code==='ACCESS_DENIED'?error.message:'暂时无法验证登录权限，请恢复连接后重新登录');}
+ if(document.hidden||!session)return false;const own=epoch;
+ try{const state=await call('status',credentials());if(own!==epoch)return false;if(state.status!=='approved'){lock('人员授权已撤销或尚未审核');return false;}session.canOutbound=state.canOutbound===true;localStorage.setItem(sessionKey,JSON.stringify(session));root.WarehouseQueryExtensions?.setPermission(session.canOutbound);return true;}catch(error){if(own===epoch&&session)$('meta').textContent='暂时无法核对权限，请检查网络后重试';return false;}
  }
  async function poll(){
   try{
@@ -132,23 +133,21 @@
  document.addEventListener('click',async event=>{
   const button=event.target.closest('[data-query-view]');if(!button)return;
   const id=button.dataset.queryView,group=button.closest('.query-result-photos');if(!group||!session)return;
-  const available=new Map((payload?.items||[]).flatMap(x=>x.photos||[]).map(photo=>[photo.id,photo]));
+  const available=new Map(queryVisibleItems().flatMap(x=>x.photos||[]).map(photo=>[photo.id,photo]));
   const photos=Array.from(group.querySelectorAll('[data-query-view]'),entry=>available.get(entry.dataset.queryView)).filter(Boolean),index=photos.findIndex(photo=>photo.id===id);if(index<0)return;
   root.WarehousePhotoGallery.open({records:photos,index,extraClass:'query-photo-viewer',loadImage:photo=>imageURL(photo.id,'full')});
  });
- root.WarehouseQuery={loadData,login,observePhotos,call,lock,rememberQuickQuery:query=>{searchedQuickQuery=query;}};
+ root.WarehouseQuery={hasSession:()=>!!session,canOutbound:()=>session?.canOutbound===true,loadData,login,observePhotos,call,lock,rememberQuickQuery:query=>{searchedQuickQuery=query;}};
+ root.WarehouseQuery.forceRefresh=async()=>{await loadData();buildFilters();if(currentMode!=='none')renderCurrent();};
  root.loadData=loadData;root.login=login;
- root.refreshLatestDataV75=async function(showMessage){
-  if(payload&&session){backgroundRefresh();return true;}
-  try{await loadData();buildFilters();return true;}catch(error){if(showMessage)$('loginMsg').textContent=error.message;return false;}
- };
+ root.refreshLatestDataV75=async function(showMessage){if(payload&&session){backgroundRefresh();return true;}try{await loadData();buildFilters();return true;}catch(error){if(showMessage)$('meta').textContent=error.message;return false;}};
  root.requireDailyLogin=async()=>{
   try{
    if(!config.endpoint){lock('查询服务尚未配置，请联系管理员');return;}
-   endpoint();const saved=JSON.parse(sessionStorage.getItem(sessionKey)||'null');
-   if(saved?.token&&saved.expiresAt>Date.now()&&sessionStorage.getItem('queryLoginDay')===todayKey())await openApp(saved);
+   endpoint();const saved=JSON.parse(localStorage.getItem(sessionKey)||sessionStorage.getItem(sessionKey)||'null');sessionStorage.removeItem(sessionKey);
+   if(saved?.token&&saved.expiresAt>Date.now()){session=saved;localStorage.setItem(sessionKey,JSON.stringify(saved));if(await checkAuthorization())await openApp(session);else if(session){$('loginBox').style.display='none';$('app').style.display='block';$('results').textContent='连接验证失败，请恢复网络后点击搜索重试';}}
    else lock('首次使用此设备需提交审核；已通过的人员输入密码即可登录。');
-  }catch(error){lock(error.message);}finally{document.documentElement.classList.remove('v76AuthPending');}
+  }catch(error){if(session){$('loginBox').style.display='none';$('app').style.display='block';$('results').textContent='连接失败，请重试：'+error.message;}else lock(error.message);}finally{document.documentElement.classList.remove('v76AuthPending');}
  };
  $('logoutButton').onclick=()=>lock('已退出登录');
  $('pwd').addEventListener('keydown',event=>{if(event.key==='Enter')login();});

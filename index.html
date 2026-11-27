@@ -27,6 +27,8 @@ html.v76AuthPending body{visibility:hidden}
 <script>
 document.documentElement.classList.add("v76AuthPending");
 </script>
+<link rel="stylesheet" href="assets/scanner/scanner.css">
+<link rel="stylesheet" href="assets/query-extensions.css">
 <link rel="stylesheet" href="assets/query.css?v=20261117">
 <link rel="stylesheet" href="assets/tail-collisions.css?v=20261117">
 <link rel="stylesheet" href="assets/photo-gallery.css?v=20261117-motion2">
@@ -34,7 +36,7 @@ document.documentElement.classList.add("v76AuthPending");
 <body>
 <div class="wrap">
   <div id="loginBox" class="card">
-    <h3>只读查询登录</h3>
+    <h3>货物查询登录</h3>
     <div class="muted">首次输入姓名和查询密码，管理员审核通过后才能查询。</div>
     <label for="personName">人员姓名</label><input id="personName" autocomplete="name" maxlength="40" placeholder="输入本人姓名"><label for="pwd">查询密码</label><div style="margin-top:6px">
       <input id="pwd" type="password" placeholder="输入查询密码">
@@ -91,14 +93,15 @@ document.documentElement.classList.add("v76AuthPending");
 
 <script>
 let payload=null,currentMode="none",currentItems=[],currentBatch=[];
-let currentQuickQueryTail="";
+let currentQuickQueryTail="",currentPalletQuery="";
 document.addEventListener('warehouse-query-tail-change',function(){
  if(!payload)return;
- if(currentMode==="quick")currentItems=(payload.items||[]).filter(x=>window.WarehouseQueryTail.matches(x,currentQuickQueryTail));
- else if(currentMode==="batch")currentBatch=currentBatch.map(entry=>({...entry,key:window.WarehouseQueryTail.key(entry.line),matches:(payload.items||[]).filter(x=>window.WarehouseQueryTail.matches(x,entry.line))}));
+ if(currentMode==="quick")currentItems=queryVisibleItems().filter(x=>window.WarehouseQueryTail.matches(x,currentQuickQueryTail));
+ else if(currentMode==="batch")currentBatch=currentBatch.map(entry=>({...entry,key:window.WarehouseQueryTail.key(entry.line),matches:queryVisibleItems().filter(x=>window.WarehouseQueryTail.matches(x,entry.line))}));
  buildFilters();applyQueryFeaturesV77();renderCurrent();
 });
 
+function queryVisibleItems(){return (payload?.items||[]).concat(document.getElementById("includeHistory")?.checked?(payload?.history||[]):[]);}
 function todayKey(){
  const d=new Date();
  return d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0")+"-"+String(d.getDate()).padStart(2,"0");
@@ -136,7 +139,7 @@ async function refreshLatestDataV75(showMessage){
 
 
 function refreshWhenActiveV75(){
- if(document.visibilityState==="visible" && sessionStorage.getItem("queryLoginDay")===todayKey()){
+ if(document.visibilityState==="visible" && window.WarehouseQuery?.hasSession()){
    refreshLatestDataV75(false).then(function(ok){
      if(ok && currentMode!=="none")renderCurrent();
    });
@@ -281,7 +284,7 @@ async function quickSearch(){
  window.WarehouseQuery?.rememberQuickQuery(q);
  currentMode="quick";
  currentQuickQueryTail=q;
- currentItems=(payload.items||[]).filter(x=>window.WarehouseQueryTail.matches(x,q));
+ currentItems=queryVisibleItems().filter(x=>window.WarehouseQueryTail.matches(x,q));
  buildFilters();
  renderCurrent();
 }
@@ -295,7 +298,7 @@ async function batchSearch(){
  currentMode="batch";
  currentBatch=lines.map((line,index)=>{
    const key=window.WarehouseQueryTail.key(line);
-   const matches=(payload.items||[]).filter(x=>window.WarehouseQueryTail.matches(x,line));
+   const matches=queryVisibleItems().filter(x=>window.WarehouseQueryTail.matches(x,line));
    return {index,line,key,matches};
  });
  buildFilters();
@@ -304,7 +307,7 @@ async function batchSearch(){
 function renderCurrent(){
  const box=document.getElementById("results");
 
- if(currentMode==="quick"){
+ if(currentMode==="quick"||currentMode==="pallet"){
    const arr=sortItems(currentItems.filter(passFilters));
    box.innerHTML=arr.length?arr.map(card).join(""):'<div class="result missing">未找到</div>';
    return;
@@ -402,11 +405,7 @@ window.addEventListener("focus",function(){
  refreshWhenActiveV75();
 });
 
-setInterval(function(){
- if(sessionStorage.getItem("queryLoginDay") && sessionStorage.getItem("queryLoginDay")!==todayKey()){
-   window.WarehouseQuery.lock("日期已变化，请重新登录");
- }
-},60000);
+
 </script>
 <script src="assets/config.js"></script>
 <script src="assets/query-tail.js?v=20261117-tail"></script>
@@ -416,6 +415,14 @@ setInterval(function(){
 <script src="assets/query-results.js?v=20261117"></script>
 <script src="assets/vendor/pako_inflate-2.1.0.min.js"></script>
 <script src="assets/query-snapshot.js?v=20261116"></script>
-<script src="assets/secure-client.js?v=20261117"></script>
+<script src="assets/secure-client.js?v=20261128"></script>
+<script src="assets/outbound-core.js"></script>
+<script src="assets/query-extensions.js"></script>
+<script src="assets/scanner/scanner.js"></script>
+<script src="assets/scanner/v6/pixels.js"></script>
+<script src="assets/scanner/v6/engine.js"></script>
+<script src="assets/scanner/v6/camera.js"></script>
+<script src="assets/scanner/v6/photo.js"></script>
+<script src="assets/query-scanner.js"></script>
 </body>
 </html>

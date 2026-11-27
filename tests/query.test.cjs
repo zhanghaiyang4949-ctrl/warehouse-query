@@ -28,7 +28,7 @@ test('匹配统一经过尾号规则，保留原结果排序与未找到显示�
  const conserved=['currentBatch.forEach(function(e){','const arr=e.matches.filter(passFilters);','if(!e.matches.length){','if(a.inputIndex!==b.inputIndex)return a.inputIndex-b.inputIndex;','return a.matchIndex-b.matchIndex;','.filter(function(e){return !e.matches.length;})'];
  conserved.forEach(fragment=>{assert.ok(baseline.includes(fragment));assert.ok(html.includes(fragment));});
  assert.ok(!html.includes('./query-data.json'));assert.ok(!html.includes('payload.passwordHash'));
- assert.ok(html.includes('window.WarehouseQuery.lock("日期已变化，请重新登录")'));
+ assert.ok(!html.includes('window.WarehouseQuery.lock("日期已变化，请重新登录")'));
 });
 test('尾号位数切换重算已提交查询，未提交编辑不影响结果',async()=>{
  const d=setup(true);d.el('quick').value='99990001';await d.run('quickSearch()');assert.equal(d.run('currentItems.length'),1);
