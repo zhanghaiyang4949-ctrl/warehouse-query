@@ -5,14 +5,14 @@
  let identity,session=null,pollTimer,checkTimer,expiryTimer,waitingPassword='',loginBusy=false,epoch=0;
  let dataLoading=null,lastCheckedAt=0,searchedQuickQuery='';
  const imageURLs=new Map(),imageLoads=new Map();
- try{identity=JSON.parse(localStorage.getItem(deviceKey)||'null');}catch{}
- if(!identity?.id||!identity?.secret){identity={id:crypto.randomUUID(),secret:Array.from(crypto.getRandomValues(new Uint8Array(32)),x=>x.toString(16).padStart(2,'0')).join(''),name:''};localStorage.setItem(deviceKey,JSON.stringify(identity));}
- $('personName').value=identity.name||'';
+ const authStore=root.WarehouseQueryAuthStorage.create(root);let sessionRemembered=true;
+ const identityReady=(async()=>{identity=await authStore.get(deviceKey);if(!identity?.id||!identity?.secret)identity={id:crypto.randomUUID(),secret:Array.from(crypto.getRandomValues(new Uint8Array(32)),x=>x.toString(16).padStart(2,'0')).join(''),name:''};await authStore.set(deviceKey,identity);if(!$('personName').value)$('personName').value=identity.name||'';})();
+ async function rememberSession(){sessionRemembered=await authStore.set(sessionKey,session);}
  function endpoint(){const url=new URL(config.endpoint);if(url.protocol!=='https:'&&!(config.test&&url.hostname==='127.0.0.1'))throw Error('查询接口必须使用HTTPS');return url.href;}
  function credentials(){return {deviceId:identity.id,deviceSecret:identity.secret};}
  function clearImages(){root.WarehousePhotoGallery?.close();for(const url of imageURLs.values())URL.revokeObjectURL(url);imageURLs.clear();imageLoads.clear();}
  function lock(message){
-  epoch++;session=null;waitingPassword='';dataLoading=null;lastCheckedAt=0;searchedQuickQuery='';localStorage.removeItem(sessionKey);sessionStorage.removeItem(sessionKey);root.WarehouseQueryExtensions?.setPermission(false);sessionStorage.removeItem('queryLoginDay');
+  epoch++;session=null;waitingPassword='';dataLoading=null;lastCheckedAt=0;searchedQuickQuery='';void authStore.remove(sessionKey);root.WarehouseQueryExtensions?.setPermission(false);try{sessionStorage.removeItem('queryLoginDay');}catch{}
   clearTimeout(pollTimer);clearTimeout(expiryTimer);clearInterval(checkTimer);clearImages();payload=null;currentItems=[];currentBatch=[];currentMode='none';
   $('results').innerHTML='<div class="muted">请输入单号查询</div>';$('app').style.display='none';$('loginBox').style.display='block';$('pwd').value='';$('loginMsg').textContent=message||'';
  }
@@ -39,7 +39,7 @@
    currentBatch=currentBatch.map(e=>({...e,key:root.WarehouseQueryTail.key(e.line),matches:queryVisibleItems().filter(x=>root.WarehouseQueryTail.matches(x,e.line))}));
   }
  }
- function paintMeta(){if(session&&payload)$('meta').textContent='人员：'+session.name+' · 数据更新：'+(payload.updatedAt?new Date(payload.updatedAt).toLocaleString():'未记录')+' · 在库 '+payload.items.length+' 件';}
+ function paintMeta(){if(session&&payload)$('meta').textContent='人员：'+session.name+' · 数据更新：'+(payload.updatedAt?new Date(payload.updatedAt).toLocaleString():'未记录')+' · 在库 '+payload.items.length+' 件'+(sessionRemembered?'':' · 本设备暂不能保存免登录，仅当前会话有效');}
  function applySnapshot(packed){payload=root.WarehouseQuerySnapshot.decode(packed);rebuildMatches();paintMeta();}
  async function loadPaged(){
   if(!session)throw Error('请先登录并等待审核');
@@ -82,7 +82,7 @@
   });
  }
  async function openApp(result){
-  session={token:result.token,name:result.name,expiresAt:result.expiresAt,canOutbound:result.canOutbound===true};localStorage.setItem(sessionKey,JSON.stringify(session));root.WarehouseQueryExtensions?.setPermission(session.canOutbound);
+  session={token:result.token,name:result.name,expiresAt:result.expiresAt,canOutbound:result.canOutbound===true};await rememberSession();root.WarehouseQueryExtensions?.setPermission(session.canOutbound);
   if(result.snapshot&&!result.snapshot.paged){try{applySnapshot(result.snapshot);lastCheckedAt=Date.now();}catch(error){lock(error.message);throw error;}}else await loadData();
   waitingPassword='';$('pwd').value='';
   $('loginBox').style.display='none';$('app').style.display='block';buildFilters();
@@ -91,7 +91,7 @@
  }
  async function checkAuthorization(){
  if(document.hidden||!session)return false;const own=epoch;
- try{const state=await call('status',credentials());if(own!==epoch)return false;if(state.status!=='approved'){lock('人员授权已撤销或尚未审核');return false;}session.canOutbound=state.canOutbound===true;localStorage.setItem(sessionKey,JSON.stringify(session));root.WarehouseQueryExtensions?.setPermission(session.canOutbound);return true;}catch(error){if(own===epoch&&session)$('meta').textContent='暂时无法核对权限，请检查网络后重试';return false;}
+ try{const state=await call('status',credentials());if(own!==epoch)return false;if(state.status!=='approved'){lock('人员授权已撤销或尚未审核');return false;}session.canOutbound=state.canOutbound===true;await rememberSession();root.WarehouseQueryExtensions?.setPermission(session.canOutbound);return true;}catch(error){if(own===epoch&&session)$('meta').textContent='暂时无法核对权限，请检查网络后重试';return false;}
  }
  async function poll(){
   try{
@@ -110,9 +110,9 @@
   const button=$('loginButton');button.disabled=true;
   $('loginMsg').textContent='正在验证登录，请稍候…';
   try{
-   const name=$('personName').value.trim(),password=$('pwd').value;
+   const name=$('personName').value.trim(),password=$('pwd').value;await startupReady;
    const result=await call('login',{...credentials(),name,password,label:navigator.platform+' / '+navigator.userAgent.slice(0,65)});
-   identity.name=name;localStorage.setItem(deviceKey,JSON.stringify(identity));
+   identity.name=name;await authStore.set(deviceKey,identity);
    if(result.status==='approved'){await openApp(result);return;}
    if(result.status!=='pending'){waitingPassword='';$('pwd').value='';$('loginMsg').textContent=result.status==='revoked'?'授权已撤销，请联系管理员':'申请未通过，请联系管理员';return;}
    waitingPassword=password;$('pwd').value='';$('loginMsg').textContent='申请已提交，等待管理员审核。';pollTimer=setTimeout(poll,5000);
@@ -144,8 +144,8 @@
  root.requireDailyLogin=async()=>{
   try{
    if(!config.endpoint){lock('查询服务尚未配置，请联系管理员');return;}
-   endpoint();const saved=JSON.parse(localStorage.getItem(sessionKey)||sessionStorage.getItem(sessionKey)||'null');sessionStorage.removeItem(sessionKey);
-   if(saved?.token&&saved.expiresAt>Date.now()){session=saved;localStorage.setItem(sessionKey,JSON.stringify(saved));if(await checkAuthorization())await openApp(session);else if(session){$('loginBox').style.display='none';$('app').style.display='block';$('results').textContent='连接验证失败，请恢复网络后点击搜索重试';}}
+   await identityReady;endpoint();const saved=await authStore.get(sessionKey);
+   if(saved?.token&&saved.expiresAt>Date.now()){session=saved;await rememberSession();if(await checkAuthorization())await openApp(session);else if(session){$('loginBox').style.display='none';$('app').style.display='block';$('results').textContent='连接验证失败，请恢复网络后点击搜索重试';}}
    else lock('首次使用此设备需提交审核；已通过的人员输入密码即可登录。');
   }catch(error){if(session){$('loginBox').style.display='none';$('app').style.display='block';$('results').textContent='连接失败，请重试：'+error.message;}else lock(error.message);}finally{document.documentElement.classList.remove('v76AuthPending');}
  };
@@ -154,5 +154,6 @@
  document.addEventListener('visibilitychange',()=>{if(!document.hidden)checkAuthorization();});
  root.WarehouseQuery.checkAuthorization=checkAuthorization;
  window.addEventListener('pagehide',clearImages);
- root.requireDailyLogin();
+ $('loginButton').disabled=true;
+ const startupReady=identityReady.then(()=>root.requireDailyLogin()).finally(()=>{$('loginButton').disabled=false;});
 })(window);

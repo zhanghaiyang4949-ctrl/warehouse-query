@@ -1,0 +1,7 @@
+// Local fixture only: fake data/service; never contacts production.
+const fs=require('fs'),path=require('path'),Module=require('module');const file=path.resolve('../warehouse-v5/tests/query-preview.cjs');let source=fs.readFileSync(file,'utf8');
+const injection="<script>localStorage.setItem('warehouseQueryDeviceV1',JSON.stringify({id:crypto.randomUUID(),secret:'a'.repeat(64),name:''}));localStorage.setItem('warehouseQuotaSentinelV1','KEEP_FAKE_DATA');let fill='';for(const size of [65536,1024,32,1]){for(;;){try{localStorage.setItem('quota-fixture-fill',fill+'x'.repeat(size));fill+='x'.repeat(size);}catch{break;}}}window.__quotaFull=false;try{localStorage.setItem('quota-fixture-probe','probe');}catch{window.__quotaFull=true;}</script>";
+source=source.replace("html=html.replace('<head>','<head>'+transport);","html=html.replace('<head>','<head>'+transport+(!isManager?"+JSON.stringify(injection)+":''));");
+source=source.replace("const stored=JSON.parse(localStorage.getItem('warehouseQuerySessionV1'));","const stored=await WarehouseQueryAuthStorage.create(window).get('warehouseQuerySessionV1');check('真实localStorage写满仍可登录且七天凭据持久化',window.__quotaFull&&!!stored.token);check('设备身份保持且未清除无关本地数据',localStorage.getItem('warehouseQuotaSentinelV1')==='KEEP_FAKE_DATA');");
+source=source.replace("!!localStorage.getItem('warehouseQuerySessionV1')","WarehouseQuery.hasSession()");
+const mod=new Module(file,module);mod.filename=file;mod.paths=Module._nodeModulePaths(path.dirname(file));mod._compile(source,file);
