@@ -44,5 +44,9 @@
   const suffix = normalize(express || (state.length <= 4 ? String(item.last4 || '') : ''));
   return suffix.length >= state.length && suffix.slice(-state.length) === key(q);
  }
- return { matches, key, settings: () => ({ ...state }), configure };
+ function matchMany(items,queries){
+  if(state.enabled){const index=new Map();for(const item of items){const express=String(item.express||''),suffix=normalize(express||(state.length<=4?String(item.last4||''):''));if(suffix.length<state.length)continue;const k=suffix.slice(-state.length);if(!index.has(k))index.set(k,[]);index.get(k).push(item);}return queries.map(q=>text(q)?(index.get(key(q))||[]).slice():[]);}
+  const cache=new Map();return queries.map(q=>{const k=text(q);if(!cache.has(k))cache.set(k,items.filter(item=>matches(item,k)));return cache.get(k).slice();});
+ }
+ return { matches, matchMany, key, settings: () => ({ ...state }), configure };
 });

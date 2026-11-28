@@ -24,7 +24,7 @@ test('批量开关继续限制批量查询，但不阻止快速查询筛选',asy
 });
 test('匹配统一经过尾号规则，保留原结果排序与未找到显示及私有数据入口',()=>{
  assert.ok(html.includes('window.WarehouseQueryTail.matches(x,q)'));
- assert.ok(html.includes('window.WarehouseQueryTail.matches(x,line)'));
+ assert.ok(html.includes('window.WarehouseQueryTail.matchMany(queryVisibleItems(),lines)'));
  const conserved=['currentBatch.forEach(function(e){','const arr=e.matches.filter(passFilters);','if(!e.matches.length){','if(a.inputIndex!==b.inputIndex)return a.inputIndex-b.inputIndex;','return a.matchIndex-b.matchIndex;','.filter(function(e){return !e.matches.length;})'];
  conserved.forEach(fragment=>{assert.ok(baseline.includes(fragment));assert.ok(html.includes(fragment));});
  assert.ok(!html.includes('./query-data.json'));assert.ok(!html.includes('payload.passwordHash'));

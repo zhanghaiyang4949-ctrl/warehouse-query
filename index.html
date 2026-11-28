@@ -28,7 +28,7 @@ html.v76AuthPending body{visibility:hidden}
 document.documentElement.classList.add("v76AuthPending");
 </script>
 <link rel="stylesheet" href="assets/scanner/scanner.css">
-<link rel="stylesheet" href="assets/query-extensions.css">
+<link rel="stylesheet" href="assets/query-extensions.css?v=20261128-fast">
 <link rel="stylesheet" href="assets/query.css?v=20261117">
 <link rel="stylesheet" href="assets/tail-collisions.css?v=20261117">
 <link rel="stylesheet" href="assets/photo-gallery.css?v=20261117-motion2">
@@ -97,7 +97,7 @@ let currentQuickQueryTail="",currentPalletQuery="";
 document.addEventListener('warehouse-query-tail-change',function(){
  if(!payload)return;
  if(currentMode==="quick")currentItems=queryVisibleItems().filter(x=>window.WarehouseQueryTail.matches(x,currentQuickQueryTail));
- else if(currentMode==="batch")currentBatch=currentBatch.map(entry=>({...entry,key:window.WarehouseQueryTail.key(entry.line),matches:queryVisibleItems().filter(x=>window.WarehouseQueryTail.matches(x,entry.line))}));
+ else if(currentMode==="batch"){const matches=window.WarehouseQueryTail.matchMany(queryVisibleItems(),currentBatch.map(entry=>entry.line));currentBatch=currentBatch.map((entry,i)=>({...entry,key:window.WarehouseQueryTail.key(entry.line),matches:matches[i]}));}
  buildFilters();applyQueryFeaturesV77();renderCurrent();
 });
 
@@ -289,6 +289,7 @@ async function quickSearch(){
  renderCurrent();
 }
 async function batchSearch(){
+ if(!payload)document.getElementById("results").innerHTML='<div class="muted" role="status">正在载入查询数据，请稍候…</div>';
  if(!(await refreshLatestDataV75(false))){document.getElementById("results").innerHTML='<div class="result missing">最新数据读取失败，请稍后重试</div>';return;}
  if(!(payload&&payload.features&&payload.features.batchQuery)){
    document.getElementById("results").innerHTML='<div class="result missing">Batch query is disabled.</div>';
@@ -296,9 +297,10 @@ async function batchSearch(){
  }
  const lines=String(document.getElementById("batch").value||"").split(/\r?\n/).map(v=>v.trim()).filter(Boolean);
  currentMode="batch";
+ const batchMatches=window.WarehouseQueryTail.matchMany(queryVisibleItems(),lines);
  currentBatch=lines.map((line,index)=>{
    const key=window.WarehouseQueryTail.key(line);
-   const matches=queryVisibleItems().filter(x=>window.WarehouseQueryTail.matches(x,line));
+   const matches=batchMatches[index];
    return {index,line,key,matches};
  });
  buildFilters();
@@ -408,16 +410,17 @@ window.addEventListener("focus",function(){
 
 </script>
 <script src="assets/config.js"></script>
-<script src="assets/query-tail.js?v=20261117-tail"></script>
+<script src="assets/query-tail.js?v=20261128-fast"></script>
 <script src="assets/tracking-display.js?v=20261116"></script>
 <script src="assets/tail-collisions.js?v=20261117"></script>
 <script src="assets/photo-gallery.js?v=20261117-motion2"></script>
-<script src="assets/query-results.js?v=20261117"></script>
+<script src="assets/query-results.js?v=20261128-fast"></script>
 <script src="assets/vendor/pako_inflate-2.1.0.min.js"></script>
 <script src="assets/query-snapshot.js?v=20261116"></script>
-<script src="assets/secure-client.js?v=20261128-quota2"></script>
+<script src="assets/secure-client.js?v=20261128-fast"></script>
 <script src="assets/outbound-core.js"></script>
-<script src="assets/query-extensions.js"></script>
+<script src="assets/query-extensions.js?v=20261128-fast"></script>
+<script src="assets/query-selection.js?v=20261128-fast"></script>
 <script src="assets/scanner/scanner.js"></script>
 <script src="assets/scanner/v6/pixels.js"></script>
 <script src="assets/scanner/v6/engine.js"></script>

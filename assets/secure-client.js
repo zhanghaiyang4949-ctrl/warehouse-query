@@ -21,7 +21,7 @@ return {create};
  const config=root.WarehouseQueryConfig||{},$=id=>document.getElementById(id);
  const deviceKey='warehouseQueryDeviceV1',sessionKey='warehouseQuerySessionV1';
  let identity,session=null,pollTimer,checkTimer,expiryTimer,waitingPassword='',loginBusy=false,epoch=0;
- let dataLoading=null,lastCheckedAt=0,searchedQuickQuery='';
+ let dataLoading=null,lastCheckedAt=0,searchedQuickQuery='',dataEpoch=0;
  const imageURLs=new Map(),imageLoads=new Map();
  const authStore=root.WarehouseQueryAuthStorage.create(root);let sessionRemembered=true;
  const identityReady=(async()=>{identity=await authStore.get(deviceKey);if(!identity?.id||!identity?.secret)identity={id:crypto.randomUUID(),secret:Array.from(crypto.getRandomValues(new Uint8Array(32)),x=>x.toString(16).padStart(2,'0')).join(''),name:''};await authStore.set(deviceKey,identity);if(!$('personName').value)$('personName').value=identity.name||'';})();
@@ -54,7 +54,7 @@ return {create};
   }else if(currentMode==='pallet'){
    currentItems=queryVisibleItems().filter(x=>String(x.pallet||'').trim().toUpperCase()===currentPalletQuery);
   }else if(currentMode==='batch'){
-   currentBatch=currentBatch.map(e=>({...e,key:root.WarehouseQueryTail.key(e.line),matches:queryVisibleItems().filter(x=>root.WarehouseQueryTail.matches(x,e.line))}));
+   const visible=queryVisibleItems(),lines=currentBatch.map(e=>e.line),matches=root.WarehouseQueryTail.matchMany?root.WarehouseQueryTail.matchMany(visible,lines):lines.map(line=>visible.filter(x=>root.WarehouseQueryTail.matches(x,line)));currentBatch=currentBatch.map((e,i)=>({...e,key:root.WarehouseQueryTail.key(e.line),matches:matches[i]}));
   }
  }
  function paintMeta(){if(session&&payload)$('meta').textContent='人员：'+session.name+' · 数据更新：'+(payload.updatedAt?new Date(payload.updatedAt).toLocaleString():'未记录')+' · 在库 '+payload.items.length+' 件'+(sessionRemembered?'':' · 本设备暂不能保存免登录，仅当前会话有效');}
@@ -62,7 +62,7 @@ return {create};
  async function loadPaged(){
   if(!session)throw Error('请先登录并等待审核');
   for(let attempt=0;attempt<2;attempt++){
-   const own=epoch;let offset=0,revision='',items=[],history=[],first;
+   const own=epoch,dataOwn=dataEpoch;let offset=0,revision='',items=[],history=[],first;
    try{
     do{
      const page=await call('data',{offset,revision});if(own!==epoch)throw Error('登录已改变');
@@ -71,7 +71,7 @@ return {create};
      revision=page.revision;items.push(...page.items);history.push(...(page.history||[]));const next=page.nextOffset;
      if(next!==null&&(!Number.isSafeInteger(next)||next<=offset))throw Error('查询分页异常');offset=next;
     }while(offset!==null);
-    payload={items,history,updatedAt:first.updatedAt,features:first.features,revision};rebuildMatches();
+    if(dataOwn!==dataEpoch)return;payload={items,history,updatedAt:first.updatedAt,features:first.features,revision};rebuildMatches();
     paintMeta();return;
    }catch(error){if(error.code!=='REVISION_CHANGED'||attempt===1)throw error;}
   }
@@ -79,9 +79,9 @@ return {create};
  function loadData(){
   if(!session)return Promise.reject(Error('请先登录并等待审核'));
   if(dataLoading)return dataLoading;
-  const own=epoch;
+  const own=epoch,dataOwn=dataEpoch;
   const pending=(async()=>{
-   const result=await call('compactData',{revision:payload?.revision||''});if(own!==epoch||!session)throw Error('登录已改变');
+   const result=await call('compactData',{revision:payload?.revision||''});if(own!==epoch||!session)throw Error('登录已改变');if(dataOwn!==dataEpoch)return;
    if(result.unchanged){if(!payload||result.revision!==payload.revision)throw Error('查询版本不一致，请重新登录');}
    else if(result.paged)await loadPaged();else applySnapshot(result);
    if(own===epoch)lastCheckedAt=Date.now();
@@ -156,7 +156,12 @@ return {create};
   root.WarehousePhotoGallery.open({records:photos,index,extraClass:'query-photo-viewer',loadImage:photo=>imageURL(photo.id,'full')});
  });
  root.WarehouseQuery={hasSession:()=>!!session,canOutbound:()=>session?.canOutbound===true,loadData,login,observePhotos,call,lock,rememberQuickQuery:query=>{searchedQuickQuery=query;}};
- root.WarehouseQuery.forceRefresh=async()=>{await loadData();buildFilters();if(currentMode!=='none')renderCurrent();};
+ root.WarehouseQuery.forceRefresh=async()=>{if(dataLoading)await dataLoading.catch(()=>{});await loadData();buildFilters();if(currentMode!=='none')renderCurrent();};
+ root.WarehouseQuery.applyOutboundReceipt=(receipt,note='')=>{
+  if(!payload)return;dataEpoch++;lastCheckedAt=Date.now();const rows=(receipt.rows||[]).filter(x=>x.status==='已出库'),ids=new Set(rows.map(x=>String(x.itemId))),original=payload.items.filter(x=>ids.has(String(x.id)));payload.items=payload.items.filter(x=>!ids.has(String(x.id)));payload.history=payload.history||[];
+  for(const item of original){const row=rows.find(x=>String(x.itemId)===String(item.id));const id='out_'+row.eventId;if(!payload.history.some(x=>x.id===id))payload.history.push({...item,id,itemId:String(item.id),status:'已出库',_historyW107:true,outTime:row.outTime||receipt.at,operatorName:row.operatorName||receipt.operatorName,outboundNote:note});}
+  rebuildMatches();buildFilters();renderCurrent();paintMeta();const own=epoch;setTimeout(()=>{if(session&&epoch===own)root.WarehouseQuery.forceRefresh().catch(()=>{});},5500);
+ };
  root.loadData=loadData;root.login=login;
  root.refreshLatestDataV75=async function(showMessage){if(payload&&session){backgroundRefresh();return true;}try{await loadData();buildFilters();return true;}catch(error){if(showMessage)$('meta').textContent=error.message;return false;}};
  root.requireDailyLogin=async()=>{

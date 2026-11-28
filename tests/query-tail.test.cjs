@@ -38,3 +38,7 @@ test('last4 fallback never fabricates longer tracking suffixes', () => {
 });
 
 test('tail mode normalizes displayed separators, whitespace and letter case; general search remains unchanged',()=>{const api=require('../assets/query-tail').create({});api.configure({length:8});assert.equal(api.matches({express:'12345678'},'1234-5678'),true);api.configure({length:4});assert.equal(api.matches({express:'ABCD'},'abcd'),true);api.configure({enabled:false});assert.equal(api.matches({express:'ABCD'},'abcd'),false);});
+
+
+test('indexed batch preserves suffix/general matching, duplicates and original order',()=>{const api=create(),items=[{express:'1111-0001',customer:'A'},{express:'22220002',pallet:'A'},{last4:'0001'}, {express:'SHORT'}],lines=['0002','0001','99990001','missing','0001'];for(const enabled of [true,false])for(const length of [4,6]){api.configure({enabled,length});assert.deepEqual(api.matchMany(items,lines),lines.map(q=>items.filter(x=>api.matches(x,q))));}});
+test('suffix batch reads every tracking number once regardless of input count',()=>{const api=create();let reads=0;const items=Array.from({length:6000},(_,i)=>({get express(){reads++;return String(i).padStart(12,'0')}}));const result=api.matchMany(items,Array.from({length:100},(_,i)=>String(i).padStart(4,'0')));assert.equal(result.length,100);assert.ok(reads<=items.length+1);});
